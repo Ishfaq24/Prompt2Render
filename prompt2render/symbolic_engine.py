@@ -470,3 +470,183 @@ def compute_neural_network_layout_3d(
         },
         "layer_sizes": layer_sizes,
     }
+
+
+# ---------------------------------------------------------------------------
+# 6. 3D Graph Topology, Gradient Descent & Molecular Geometry Solvers
+# ---------------------------------------------------------------------------
+
+def compute_graph_layout_3d(
+    nodes: Sequence[Any],
+    edges: Sequence[tuple[Any, Any]],
+    *,
+    layout: str = "spring",
+    scale: float = 2.2,
+    seed: int = 42,
+) -> dict[Any, tuple[float, float, float]]:
+    """Compute collision-free 3D (x, y, z) coordinates for arbitrary graphs using NetworkX or Fibonacci sphere."""
+    node_list = list(nodes)
+    n = len(node_list)
+    if n == 0:
+        return {}
+    if n == 1:
+        return {node_list[0]: (0.0, 0.0, 0.0)}
+
+    if nx is not None and layout == "spring":
+        G = nx.Graph()
+        G.add_nodes_from(node_list)
+        G.add_edges_from(edges)
+        raw_pos = nx.spring_layout(G, dim=3, seed=seed, scale=scale)
+        return {
+            k: (round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4))
+            for k, v in raw_pos.items()
+        }
+
+    # Deterministic Golden-Ratio Fibonacci Sphere fallback
+    positions: dict[Any, tuple[float, float, float]] = {}
+    phi = math.pi * (3.0 - math.sqrt(5.0))
+    for i, node in enumerate(node_list):
+        y = 1.0 - (i / float(max(1, n - 1))) * 2.0
+        radius = math.sqrt(max(0.0, 1.0 - y * y))
+        theta = phi * i
+        x = math.cos(theta) * radius
+        z = math.sin(theta) * radius
+        positions[node] = (
+            round(x * scale, 4),
+            round(y * scale, 4),
+            round(z * scale, 4),
+        )
+    return positions
+
+
+def trace_gradient_descent_3d(
+    preset: str = "bowl",
+    *,
+    start_xy: tuple[float, float] = (1.8, 1.5),
+    lr: float = 0.22,
+    steps: int = 6,
+) -> list[dict[str, Any]]:
+    """Compute exact 3D trajectory (x, y, z) and gradient vectors on a 3D loss surface."""
+    preset_key = preset.lower().strip()
+
+    def eval_surface_and_grad(x: float, y: float) -> tuple[float, float, float]:
+        if preset_key == "saddle":
+            z = 0.25 * (x * x - y * y)
+            gx = 0.5 * x
+            gy = -0.5 * y
+        elif preset_key == "ripple":
+            r2 = x * x + y * y
+            z = 0.25 * r2 + 0.2 * math.cos(2.0 * x) * math.cos(2.0 * y) - 1.0
+            gx = 0.5 * x - 0.4 * math.sin(2.0 * x) * math.cos(2.0 * y)
+            gy = 0.5 * y - 0.4 * math.cos(2.0 * x) * math.sin(2.0 * y)
+        else:
+            z = 0.32 * (x * x + y * y) - 1.2
+            gx = 0.64 * x
+            gy = 0.64 * y
+        return z, gx, gy
+
+    curr_x, curr_y = float(start_xy[0]), float(start_xy[1])
+    trajectory: list[dict[str, Any]] = []
+
+    for step in range(steps + 1):
+        z, gx, gy = eval_surface_and_grad(curr_x, curr_y)
+        grad_norm = math.hypot(gx, gy)
+        trajectory.append({
+            "step": step,
+            "x": round(curr_x, 4),
+            "y": round(curr_y, 4),
+            "z": round(z, 4),
+            "point_3d": (round(curr_x, 4), round(curr_y, 4), round(z, 4)),
+            "grad": (round(gx, 4), round(gy, 4)),
+            "grad_norm": round(grad_norm, 4),
+            "loss": round(z + 1.2, 4),
+        })
+        curr_x = curr_x - lr * gx
+        curr_y = curr_y - lr * gy
+
+    return trajectory
+
+
+def compute_molecule_geometry_3d(
+    preset: str = "water",
+    *,
+    scale: float = 1.0,
+) -> dict[str, Any]:
+    """Return 3D atomic coordinates (element, x, y, z, radius, color) and bond pairs."""
+    cpk_colors = {
+        "H": ("#FFFFFF", 0.20),
+        "C": ("#404040", 0.32),
+        "N": ("#3050F8", 0.30),
+        "O": ("#FF0D0D", 0.30),
+        "P": ("#FF8000", 0.35),
+        "S": ("#FFFF30", 0.34),
+    }
+
+    p = preset.lower().strip()
+    raw_atoms: list[tuple[str, float, float, float]] = []
+    bonds: list[tuple[int, int]] = []
+
+    if p in ("h2o", "water"):
+        angle = math.radians(104.5 / 2.0)
+        d = 1.15 * scale
+        raw_atoms = [
+            ("O", 0.0, 0.0, 0.2 * scale),
+            ("H", -d * math.sin(angle), 0.0, -d * math.cos(angle) + 0.2 * scale),
+            ("H", d * math.sin(angle), 0.0, -d * math.cos(angle) + 0.2 * scale),
+        ]
+        bonds = [(0, 1), (0, 2)]
+    elif p in ("ch4", "methane"):
+        d = 0.85 * scale
+        raw_atoms = [
+            ("C", 0.0, 0.0, 0.0),
+            ("H", d, d, d),
+            ("H", d, -d, -d),
+            ("H", -d, d, -d),
+            ("H", -d, -d, d),
+        ]
+        bonds = [(0, 1), (0, 2), (0, 3), (0, 4)]
+    elif p in ("co2", "carbon_dioxide"):
+        d = 1.35 * scale
+        raw_atoms = [
+            ("C", 0.0, 0.0, 0.0),
+            ("O", -d, 0.0, 0.0),
+            ("O", d, 0.0, 0.0),
+        ]
+        bonds = [(0, 1), (0, 2)]
+    elif p in ("nh3", "ammonia"):
+        d = 1.1 * scale
+        raw_atoms = [
+            ("N", 0.0, 0.0, 0.35 * scale),
+            ("H", d * math.cos(0), d * math.sin(0), -0.25 * scale),
+            ("H", d * math.cos(2 * math.pi / 3), d * math.sin(2 * math.pi / 3), -0.25 * scale),
+            ("H", d * math.cos(4 * math.pi / 3), d * math.sin(4 * math.pi / 3), -0.25 * scale),
+        ]
+        bonds = [(0, 1), (0, 2), (0, 3)]
+    else:
+        r_c = 1.25 * scale
+        r_h = 2.15 * scale
+        for i in range(6):
+            ang = i * math.pi / 3.0
+            raw_atoms.append(("C", r_c * math.cos(ang), r_c * math.sin(ang), 0.0))
+        for i in range(6):
+            ang = i * math.pi / 3.0
+            raw_atoms.append(("H", r_h * math.cos(ang), r_h * math.sin(ang), 0.0))
+            bonds.append((i, (i + 1) % 6))
+            bonds.append((i, i + 6))
+
+    atoms_out = []
+    for idx, (el, x, y, z) in enumerate(raw_atoms):
+        col, rad = cpk_colors.get(el, ("#00F0FF", 0.28))
+        atoms_out.append({
+            "index": idx,
+            "element": el,
+            "pos": (round(x, 4), round(y, 4), round(z, 4)),
+            "color": col,
+            "radius": round(rad * scale, 4),
+        })
+
+    return {
+        "preset": p,
+        "atoms": atoms_out,
+        "bonds": bonds,
+    }

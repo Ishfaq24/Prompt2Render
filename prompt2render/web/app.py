@@ -17,6 +17,7 @@ from typing import Any
 import uuid
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -30,6 +31,13 @@ app = FastAPI(
     title="Prompt2Render Studio",
     description="Local studio dashboard for mathematical explainer video synthesis",
     version="1.0.0",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -123,10 +131,14 @@ class StudioJobManager:
         # Unbuffered + UTF-8 so logs stream line-by-line and non-ASCII output
         # (em dashes, Devanagari, Nastaliq) never crashes the reader thread.
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+        popen_kwargs: dict[str, Any] = {}
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
             proc = subprocess.Popen(
                 job.command,
                 cwd=str(cfg.ROOT),
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -134,6 +146,7 @@ class StudioJobManager:
                 errors="replace",
                 bufsize=1,
                 env=env,
+                **popen_kwargs,
             )
             job.proc = proc
             for line in iter(proc.stdout.readline, ""):
@@ -640,7 +653,7 @@ def api_validate_multilingual_settings(payload: dict[str, Any]) -> dict[str, Any
             "font": best_font,
             "font_installed": FontManager.verify_font_availability(best_font),
         }
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -672,8 +685,14 @@ def api_generate_multilingual(payload: dict[str, Any]) -> dict[str, Any]:
             enable_subtitles=enable_sub,
         )
         return result
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise HTTPException(status_code=500, detail=f"Multilingual generation failed: {exc}")
+
+
+@app.get("/api/health")
+def api_health() -> dict[str, Any]:
+    """Lightweight health check endpoint for the Studio front-end."""
+    return {"ok": True, "status": "ready"}
 
 
 # --------------------------------------------------------------- studio ---
@@ -774,10 +793,12 @@ def api_studio_run(payload: dict[str, Any]) -> dict[str, Any]:
     if not topic and not payload.get("slug"):
         raise HTTPException(status_code=400, detail="Please type a topic first.")
 
-    raw_slug = str(payload.get("slug") or cfg.slugify(topic))
+    raw_slug = str(payload.get("slug") or cfg.slugify(topic[:80]))
+    if len(raw_slug) > 64 and not (cfg.PROJECTS / raw_slug).is_dir():
+        raw_slug = raw_slug[:64].rstrip(".-") or "project"
     try:
         slug = cfg.validate_slug(raw_slug, exit_on_error=False)
-    except (ValueError, SystemExit) as exc:
+    except (ValueError, SystemExit, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc).replace("[prompt2render] ", ""))
 
     use_manim = bool(payload.get("manim", True))
@@ -810,7 +831,7 @@ def api_studio_run(payload: dict[str, Any]) -> dict[str, Any]:
         description = f"Building existing project '{slug}'"
     else:
         cmd += ["auto", slug, "--harness"]
-        if topic and not proj_dir.is_dir():
+        if topic and not (proj_dir / "script.md").is_file():
             cmd += ["--title", topic[:1].upper() + topic[1:]]
         if dialogue:
             cmd.append("--dialogue")
@@ -1057,115 +1078,277 @@ def dashboard_html() -> str:
     <style>
         :root {{
             --bg: #F8FCFF;
-            --card-bg: #FFFFFF;
-            --border: #E3EEF8;
-            --accent: #0EA5E9;
-            --text: #0B2440;
-            --dim: #64809E;
+            --card-bg: rgba(255, 255, 255, 0.94);
+            --border: #DCE9F5;
+            --border-strong: #C7DDF0;
+            --accent: #0CA2E8;
+            --accent-dark: #0281C4;
+            --indigo: #6366F1;
+            --indigo-dark: #4338CA;
+            --indigo-bg: #EEF1FF;
+            --indigo-border: #C7D1FE;
+            --text: #081B33;
+            --text-2: #1D3554;
+            --dim: #5A7495;
             --success: #10B981;
-            --warning: #D97706;
-            --reject: #E11D48;
+            --success-ink: #065F46;
+            --success-bg: #ECFDF5;
+            --success-border: #A7F3D0;
+            --warning: #F59E0B;
+            --warning-ink: #92400E;
+            --warning-bg: #FFFBEB;
+            --warning-border: #FDE68A;
+            --reject: #F43F5E;
+            --reject-ink: #9F1239;
+            --reject-bg: #FFF1F2;
+            --reject-border: #FECDD3;
         }}
         body {{
             margin: 0;
-            padding: 2rem;
-            background: radial-gradient(900px 520px at 12% -8%, rgba(125, 211, 252, .35), transparent 60%), var(--bg);
+            padding: 2.2rem 2rem 4rem;
+            background:
+                radial-gradient(950px 560px at 8% -6%, rgba(56, 189, 248, .25), transparent 62%),
+                radial-gradient(880px 520px at 92% -4%, rgba(129, 140, 248, .18), transparent 60%),
+                linear-gradient(180deg, #F8FCFF 0%, #FFFFFF 45%, #F6FBFF 100%);
             color: var(--text);
             font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
         }}
         .header {{
-            max-width: 1100px;
-            margin: 0 auto 2.5rem;
-            border-bottom: 1px solid var(--border);
+            max-width: 1120px;
+            margin: 0 auto 2.2rem;
+            border-bottom: 1.5px solid var(--border);
             padding-bottom: 1.5rem;
         }}
-        .header h1 {{ margin: 0 0 0.5rem; font-size: 1.8rem; font-weight: 800; color: var(--text); letter-spacing: -0.02em; }}
-        .header p {{ margin: 0; color: var(--dim); }}
-        .container {{ max-width: 1100px; margin: 0 auto; display: grid; grid-gap: 1.5rem; }}
+        .header h1 {{
+            margin: 0 0 0.45rem;
+            font-size: 2rem;
+            font-weight: 800;
+            color: var(--text);
+            letter-spacing: -0.025em;
+        }}
+        .header p {{ margin: 0; color: var(--dim); font-size: 0.98rem; font-weight: 500; }}
+        .container {{ max-width: 1120px; margin: 0 auto; display: grid; grid-gap: 1.5rem; }}
         .card {{
+            position: relative;
+            overflow: hidden;
             background: var(--card-bg);
-            border: 1px solid var(--border);
-            border-radius: 18px;
-            padding: 1.5rem;
-            box-shadow: 0 1px 2px rgba(11, 36, 64, .04), 0 8px 24px -6px rgba(14, 116, 180, .09);
+            backdrop-filter: blur(10px);
+            border: 1.5px solid var(--border);
+            border-radius: 20px;
+            padding: 1.65rem;
+            box-shadow: 0 4px 12px -2px rgba(8, 27, 51, .05), 0 12px 32px -8px rgba(12, 114, 180, .10);
+            transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
         }}
-        .card-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }}
-        .card-title {{ margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--text); }}
-        .card-slug {{ margin: 0 0 0.5rem; font-size: 0.85rem; color: var(--dim); }}
-        .card-topic {{ margin: 0 0 1rem; font-size: 0.95rem; color: #234061; }}
+        .card::before {{
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 3.5px;
+            background: linear-gradient(90deg, #36B9F7, #6366F1);
+            opacity: 0.85;
+        }}
+        .card:hover {{
+            transform: translateY(-2px);
+            border-color: #B2DDFC;
+            box-shadow: 0 8px 20px -4px rgba(8, 27, 51, .07), 0 22px 48px -12px rgba(12, 114, 180, .16);
+        }}
+        .card-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; gap: 1rem; flex-wrap: wrap; }}
+        .card-title {{ margin: 0; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.015em; color: var(--text); }}
+        .card-slug {{ margin: 0 0 0.55rem; font-size: 0.85rem; color: var(--dim); display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }}
+        .card-topic {{ margin: 0 0 1.1rem; font-size: 0.95rem; color: var(--text-2); line-height: 1.5; }}
         .badge {{
-            font-size: 0.75rem;
-            padding: 0.25rem 0.65rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            font-size: 0.73rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            padding: 0.28rem 0.72rem;
             border-radius: 9999px;
-            font-weight: 700;
+            font-weight: 800;
         }}
-        .badge-success {{ background: #E8FBF4; color: #047857; border: 1px solid #A7F3D0; }}
-        .badge-warning {{ background: #FFF6E6; color: #B45309; border: 1px solid #FDE68A; }}
-        .badge-reject {{ background: #FFEFF3; color: #BE123C; border: 1px solid #FECDD3; }}
-        .badge-muted {{ background: #F0F8FF; color: #64809E; border: 1px solid var(--border); }}
+        .badge-success {{ background: var(--success-bg); color: var(--success-ink); border: 1px solid var(--success-border); }}
+        .badge-warning {{ background: var(--warning-bg); color: var(--warning-ink); border: 1px solid var(--warning-border); }}
+        .badge-reject {{ background: var(--reject-bg); color: var(--reject-ink); border: 1px solid var(--reject-border); }}
+        .badge-muted {{ background: #EDF7FF; color: var(--dim); border: 1px solid var(--border-strong); }}
+        .badge-lang {{ background: var(--indigo-bg); color: var(--indigo-dark); border: 1px solid var(--indigo-border); text-transform: none; letter-spacing: 0; font-weight: 700; }}
         .pipeline-progress {{
             display: flex;
             align-items: center;
             gap: 0.5rem;
+            flex-wrap: wrap;
             margin: 1rem 0;
-            font-size: 0.85rem;
+            padding: 0.75rem 1rem;
+            border-radius: 12px;
+            background: #F8FCFF;
+            border: 1px solid var(--border);
+            font-size: 0.83rem;
+            font-weight: 600;
             color: var(--dim);
         }}
-        .step {{ padding: 0.25rem 0.6rem; border-radius: 8px; background: #F7FBFF; border: 1px solid var(--border); }}
-        .step-done {{ background: #E0F2FE; color: #0369A1; border-color: #7DD3FC; font-weight: 600; }}
-        .card-actions {{ margin-top: 1.2rem; display: flex; gap: 0.75rem; flex-wrap: wrap; }}
+        .step {{
+            padding: 0.28rem 0.7rem;
+            border-radius: 8px;
+            background: #FFFFFF;
+            border: 1px solid var(--border-strong);
+            color: var(--dim);
+        }}
+        .step-done {{
+            background: linear-gradient(135deg, #ECFDF5, #DFF0FE);
+            color: var(--success-ink);
+            border-color: var(--success-border);
+            font-weight: 700;
+            box-shadow: 0 1px 3px rgba(16, 185, 129, 0.12);
+        }}
+        .card-actions {{ margin-top: 1.25rem; display: flex; gap: 0.75rem; flex-wrap: wrap; }}
         .btn {{
             text-decoration: none;
-            display: inline-block;
-            padding: 0.55rem 1.05rem;
-            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.4rem;
+            padding: 0.58rem 1.1rem;
+            border-radius: 11px;
             font-size: 0.875rem;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
-            border: none;
+            border: 1px solid transparent;
+            transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
         }}
-        .btn-primary {{ background: linear-gradient(180deg, #38BDF8, #0EA5E9 55%, #0284C7); color: white; box-shadow: 0 6px 16px -6px rgba(14, 165, 233, .55); }}
-        .btn-primary:hover {{ background: #0284C7; }}
-        .btn-secondary {{ background: #FFFFFF; color: #234061; border: 1px solid #D3E5F5; }}
-        .btn-secondary:hover {{ background: #F0F8FF; border-color: #7DD3FC; color: #0369A1; }}
-        .btn-warning {{ background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }}
-        .btn-warning:hover {{ background: #BAE6FD; }}
-        .btn-disabled {{ background: #F0F8FF; color: #94AAC2; cursor: not-allowed; border: 1px solid var(--border); }}
-        .btn-sm {{ padding: 0.3rem 0.65rem; font-size: 0.8rem; border-radius: 8px; }}
-        .btn-accept {{ background: #10B981; color: white; }}
+        .btn:active {{ transform: translateY(1px); }}
+        .btn-primary {{
+            background: linear-gradient(135deg, #36B9F7 0%, #0CA2E8 50%, #4F46E5 100%);
+            color: white;
+            box-shadow: 0 6px 18px -6px rgba(12, 162, 232, .55);
+        }}
+        .btn-primary:hover {{
+            transform: translateY(-1px);
+            box-shadow: 0 10px 24px -6px rgba(12, 162, 232, .65);
+        }}
+        .btn-secondary {{
+            background: linear-gradient(180deg, #FFFFFF, #F6FBFF);
+            color: var(--text-2);
+            border: 1px solid var(--border-strong);
+            box-shadow: 0 1px 2px rgba(8, 27, 51, .04);
+        }}
+        .btn-secondary:hover {{ background: #EDF7FF; border-color: #76CEFB; color: #03649B; }}
+        .btn-warning {{
+            background: linear-gradient(135deg, var(--indigo-bg), #DFF0FE);
+            color: var(--indigo-dark);
+            border: 1px solid var(--indigo-border);
+        }}
+        .btn-warning:hover {{ background: #E0E6FF; border-color: #818CF8; }}
+        .btn-disabled {{ background: #F2F7FC; color: #8AA1BD; cursor: not-allowed; border: 1px solid var(--border); }}
+        .btn-sm {{ padding: 0.34rem 0.7rem; font-size: 0.8rem; border-radius: 8px; }}
+        .btn-accept {{ background: linear-gradient(135deg, #10B981, #059669); color: white; box-shadow: 0 4px 10px -3px rgba(16, 185, 129, .4); }}
         .btn-accept:hover {{ background: #059669; }}
-        .btn-reject {{ background: #E11D48; color: white; }}
+        .btn-reject {{ background: linear-gradient(135deg, #F43F5E, #E11D48); color: white; box-shadow: 0 4px 10px -3px rgba(244, 63, 94, .4); }}
         .btn-reject:hover {{ background: #BE123C; }}
-        .review-panel {{ margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }}
-        .review-panel h4 {{ margin: 0 0 1rem; font-size: 1rem; color: var(--text); }}
-        .sec-table {{ width: 100%; border-collapse: collapse; font-size: 0.85rem; }}
-        .sec-table th {{ text-align: left; padding: 0.5rem; color: var(--dim); border-bottom: 1px solid var(--border); }}
-        .sec-table td {{ padding: 0.65rem 0.5rem; border-bottom: 1px solid #F0F8FF; vertical-align: middle; }}
-        .sec-title {{ font-weight: 600; color: var(--text); margin-bottom: 0.2rem; }}
-        .sec-narr {{ color: var(--dim); font-size: 0.78rem; }}
-        .sec-link {{ color: #0284C7; text-decoration: none; font-weight: 600; }}
-        .hitl-ctrls {{ display: flex; gap: 0.4rem; align-items: center; }}
-        .badge-lang {{ background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; }}
-        .generator-card {{ background: #FFFFFF; border: 1px solid #D3E5F5; border-radius: 18px; padding: 1.5rem; margin-bottom: 2rem; box-shadow: 0 1px 2px rgba(11, 36, 64, .04), 0 8px 24px -6px rgba(14, 116, 180, .1); }}
-        .form-row {{ display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 1rem; margin-bottom: 1rem; align-items: end; }}
-        .form-group {{ display: flex; flex-direction: column; gap: 0.35rem; }}
-        .form-group label {{ font-size: 0.8rem; color: var(--dim); font-weight: 600; }}
-        .form-control {{ background: #F7FBFF; border: 1px solid #D3E5F5; border-radius: 10px; color: var(--text); padding: 0.55rem 0.75rem; font-size: 0.875rem; font-family: inherit; }}
-        .toggles-row {{ display: flex; gap: 1.5rem; align-items: center; margin-bottom: 1.2rem; font-size: 0.85rem; color: #234061; font-weight: 500; }}
-        .preview-box {{ background: #F0F8FF; border: 1px dashed #BAE6FD; border-radius: 10px; padding: 0.75rem; font-size: 0.85rem; color: #0369A1; margin-bottom: 1rem; }}
-        .input-reason {{ background: #F7FBFF; border: 1px solid #D3E5F5; border-radius: 6px; color: var(--text); padding: 0.3rem 0.55rem; font-size: 0.8rem; flex-grow: 1; }}
+        .review-panel {{
+            margin-top: 1.5rem;
+            padding: 1.25rem;
+            border-radius: 14px;
+            background: #F9FCFF;
+            border: 1px solid var(--border-strong);
+        }}
+        .review-panel h4 {{ margin: 0 0 1rem; font-size: 1rem; font-weight: 800; color: var(--text); }}
+        .sec-table {{ width: 100%; border-collapse: collapse; font-size: 0.85rem; background: #FFFFFF; border-radius: 10px; overflow: hidden; }}
+        .sec-table th {{ text-align: left; padding: 0.65rem 0.75rem; color: var(--text-2); font-weight: 700; background: #EDF7FF; border-bottom: 1px solid var(--border-strong); }}
+        .sec-table td {{ padding: 0.75rem; border-bottom: 1px solid var(--border); vertical-align: middle; }}
+        .sec-table tr:hover td {{ background: #F8FCFF; }}
+        .sec-title {{ font-weight: 700; color: var(--text); margin-bottom: 0.22rem; }}
+        .sec-narr {{ color: var(--dim); font-size: 0.78rem; line-height: 1.45; }}
+        .sec-link {{
+            display: inline-flex;
+            align-items: center;
+            color: #0281C4;
+            background: #EDF7FF;
+            border: 1px solid #B2DDFC;
+            padding: 0.22rem 0.55rem;
+            border-radius: 6px;
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 0.78rem;
+            transition: all 0.18s;
+        }}
+        .sec-link:hover {{ background: #DFF0FE; color: #03649B; }}
+        .hitl-ctrls {{ display: flex; gap: 0.45rem; align-items: center; }}
+        .generator-card {{
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(180deg, #FFFFFF, #F8FCFF);
+            border: 1.5px solid var(--border-strong);
+            border-radius: 20px;
+            padding: 1.75rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 6px 18px -4px rgba(8, 27, 51, .06), 0 18px 42px -10px rgba(12, 114, 180, .12);
+        }}
+        .generator-card::before {{
+            content: "";
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 4px;
+            background: linear-gradient(90deg, #0CA2E8, #6366F1, #10B981);
+        }}
+        .form-row {{ display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 1rem; margin-bottom: 1.1rem; align-items: end; }}
+        .form-group {{ display: flex; flex-direction: column; gap: 0.4rem; }}
+        .form-group label {{ font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); font-weight: 800; }}
+        .form-control {{
+            background: #FFFFFF;
+            border: 1.5px solid var(--border-strong);
+            border-radius: 11px;
+            color: var(--text);
+            padding: 0.6rem 0.85rem;
+            font-size: 0.88rem;
+            font-weight: 500;
+            font-family: inherit;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }}
+        .form-control:focus {{ outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(54, 185, 247, .24); }}
+        .toggles-row {{
+            display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap;
+            margin-bottom: 1.2rem; padding: 0.7rem 1rem; border-radius: 11px;
+            background: #F4F9FF; border: 1px solid var(--border);
+            font-size: 0.85rem; color: var(--text-2); font-weight: 600;
+        }}
+        .preview-box {{
+            background: linear-gradient(90deg, var(--indigo-bg), #EDF7FF);
+            border: 1px solid var(--indigo-border);
+            border-radius: 12px;
+            padding: 0.85rem 1.1rem;
+            font-size: 0.88rem;
+            color: var(--indigo-dark);
+            margin-bottom: 0.25rem;
+        }}
+        .input-reason {{
+            background: #FFFFFF;
+            border: 1px solid var(--border-strong);
+            border-radius: 7px;
+            color: var(--text);
+            padding: 0.34rem 0.6rem;
+            font-size: 0.8rem;
+            flex-grow: 1;
+        }}
+        .input-reason:focus {{ outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(54, 185, 247, .2); }}
         .empty-text {{ color: var(--dim); text-align: center; padding: 3rem 0; }}
-        .dim {{ color: #94AAC2; }}
-        code {{ background: #F0F8FF; padding: 0.2rem 0.45rem; border-radius: 6px; color: #0369A1; font-family: "JetBrains Mono", monospace; }}
+        .dim {{ color: #8AA1BD; font-weight: 500; }}
+        code {{
+            background: #EDF7FF;
+            border: 1px solid #C8E6FD;
+            padding: 0.18rem 0.5rem;
+            border-radius: 6px;
+            color: #03649B;
+            font-weight: 600;
+            font-family: "JetBrains Mono", monospace;
+        }}
         .terminal-drawer {{
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
-            height: 320px;
+            height: 330px;
             background: #FFFFFF;
-            border-top: 2px solid var(--accent);
-            box-shadow: 0 -8px 30px rgba(14, 116, 180, 0.18);
+            border-top: 3px solid var(--accent);
+            box-shadow: 0 -10px 36px rgba(8, 27, 51, 0.18);
             display: flex;
             flex-direction: column;
             z-index: 1000;
@@ -1174,20 +1357,20 @@ def dashboard_html() -> str:
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 0.6rem 1.2rem;
-            background: #F0F8FF;
-            border-bottom: 1px solid var(--border);
+            padding: 0.65rem 1.25rem;
+            background: linear-gradient(90deg, #EDF7FF, var(--indigo-bg));
+            border-bottom: 1px solid var(--border-strong);
             font-size: 0.85rem;
             color: var(--text);
         }}
         .terminal-output {{
             flex-grow: 1;
-            padding: 1rem 1.2rem;
+            padding: 1rem 1.25rem;
             font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             font-size: 0.82rem;
-            line-height: 1.55;
-            color: #234061;
-            background: #FFFFFF;
+            line-height: 1.6;
+            color: var(--text-2);
+            background: #FAFDFE;
             overflow-y: auto;
             white-space: pre-wrap;
             word-break: break-all;
@@ -1198,33 +1381,35 @@ def dashboard_html() -> str:
             left: 0;
             right: 0;
             bottom: 0;
-            background: rgba(224, 242, 254, 0.6);
-            backdrop-filter: blur(8px);
+            background: rgba(8, 27, 51, 0.42);
+            backdrop-filter: saturate(140%) blur(10px);
             display: flex;
             align-items: center;
             justify-content: center;
             z-index: 2000;
         }}
         .modal-box {{
-            background: var(--card-bg);
-            border: 1px solid var(--border);
-            border-radius: 18px;
-            box-shadow: 0 24px 60px -12px rgba(14, 116, 180, .25);
-            width: 800px;
+            background: #FFFFFF;
+            border: 1px solid var(--border-strong);
+            border-radius: 20px;
+            box-shadow: 0 24px 64px -12px rgba(8, 27, 51, .28);
+            width: 820px;
             max-width: 90vw;
             max-height: 85vh;
             display: flex;
             flex-direction: column;
+            overflow: hidden;
         }}
         .modal-header {{
             display: flex;
             justify-content: space-between;
             align-items: center;
             padding: 1rem 1.5rem;
-            border-bottom: 1px solid var(--border);
+            background: linear-gradient(90deg, #FFFFFF, #EDF7FF);
+            border-bottom: 1px solid var(--border-strong);
         }}
         .modal-body {{
-            padding: 1.2rem 1.5rem;
+            padding: 1.25rem 1.5rem;
             flex-grow: 1;
             overflow-y: auto;
         }}
@@ -1232,21 +1417,23 @@ def dashboard_html() -> str:
             width: 100%;
             height: 380px;
             box-sizing: border-box;
-            background: #F7FBFF;
+            background: #F8FCFF;
             color: var(--text);
             font-family: "JetBrains Mono", ui-monospace, monospace;
             font-size: 0.88rem;
-            border: 1px solid #D3E5F5;
-            border-radius: 10px;
+            border: 1.5px solid var(--border-strong);
+            border-radius: 12px;
             padding: 1rem;
-            line-height: 1.55;
+            line-height: 1.6;
             resize: vertical;
         }}
+        .code-editor-textarea:focus {{ outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(54, 185, 247, .22); }}
         .modal-footer {{
             display: flex;
             justify-content: flex-end;
             gap: 0.75rem;
             padding: 1rem 1.5rem;
+            background: #F9FCFF;
             border-top: 1px solid var(--border);
         }}
     </style>

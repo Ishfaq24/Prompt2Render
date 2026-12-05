@@ -714,6 +714,9 @@ def assemble(
         ]
     )
 
+    from . import watermark
+    watermark.apply_outro_watermark(final, proj=proj)
+
     return final
 
 

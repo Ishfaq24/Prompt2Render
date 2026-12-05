@@ -210,7 +210,8 @@ def _synth_one(args: tuple) -> tuple[np.ndarray, int]:
     the same tradeoff align.py's --asr-jobs already makes.
     """
     text, voice_name, speed = args
-    pcm, sr = kokoro().create(text, voice=voice_name, speed=speed, lang="en-us")
+    lang = "hi" if str(voice_name).startswith(("hf_", "hm_")) else "en-us"
+    pcm, sr = kokoro().create(text, voice=voice_name, speed=speed, lang=lang)
     return np.asarray(pcm, dtype=np.float32), sr
 
 
@@ -262,7 +263,7 @@ def synthesise(sentences: list[textseg.Sentence], voice: str, speed: float,
     jobs = jobs or cfg.env_int("P2R_VOICE_JOBS", 1)
     # TTS receives a spoken rendering of recognized math spans. Cue text stays
     # as the original narration so captions and alignment retain the source.
-    idx_text = [(i, mathspeech.speech_text(s.text), _voice_for(s))
+    idx_text = [(i, mathspeech.speech_text(s.text, voice_name=_voice_for(s)), _voice_for(s))
                 for i, s in enumerate(prepared) if s.text.strip()]
     if jobs > 1 and len(idx_text) > 1:
         n = max(1, min(jobs, len(idx_text)))

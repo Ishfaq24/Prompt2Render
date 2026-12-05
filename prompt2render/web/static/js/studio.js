@@ -13,12 +13,47 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  let apiBase = location.protocol === "file:" ? "http://127.0.0.1:8787" : "";
+  const FALLBACK_BASES = ["http://127.0.0.1:8787", "http://localhost:8787", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
+
+  function setEngineOnline(online) {
+    const eng = $("#engine-status");
+    if (!eng) return;
+    eng.classList.toggle("is-offline", !online);
+    const active = Create && Create.job && ["queued", "running"].includes(Create.job.status);
+    $(".engine__label", eng).textContent = !online ? "Server offline" : (active ? "Rendering…" : "Engine ready");
+  }
+
+  function apiUrl(path) {
+    return `${apiBase}${path}`;
+  }
+
   async function api(path, opts = {}) {
-    const res = await fetch(path, {
+    const fetchOpts = {
       headers: { "Content-Type": "application/json" },
       ...opts,
       body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
+    };
+    let res = null;
+    try {
+      res = await fetch(apiUrl(path), fetchOpts);
+      setEngineOnline(true);
+    } catch (netErr) {
+      for (const cand of FALLBACK_BASES) {
+        if (cand === location.origin || cand === apiBase) continue;
+        try {
+          const probe = await fetch(`${cand}${path}`, fetchOpts);
+          apiBase = cand;
+          res = probe;
+          setEngineOnline(true);
+          break;
+        } catch (_) { /* try next */ }
+      }
+      if (!res) {
+        setEngineOnline(false);
+        throw new Error("Studio backend is offline — start it with: python prompt2render.py serve --port 8787");
+      }
+    }
     let data = null;
     try { data = await res.json(); } catch (_) { /* non-JSON */ }
     if (!res.ok) throw new Error((data && data.detail) || `Request failed (${res.status})`);
@@ -27,10 +62,11 @@
 
   /** Mirror of cfg.slugify() so the UI can resolve topics instantly. */
   function slugify(text) {
-    let c = String(text || "").trim().toLowerCase();
+    let c = String(text || "").trim().slice(0, 80).toLowerCase();
     if (!c) return "";
     c = c.replace(/[\s_/\\]+/g, "-").replace(/[^a-z0-9.-]/g, "").replace(/-+/g, "-")
          .replace(/^[^a-z0-9]+/, "").replace(/[.-]+$/, "");
+    if (c.length > 64) c = c.slice(0, 64).replace(/[.-]+$/, "");
     return c || "project";
   }
 
@@ -138,19 +174,68 @@
   });
 
   // ================================================================ CREATE ==
+  const HARNESS_GROUPS = [
+    {
+      key: "script",
+      label: "Script & Pedagogy",
+      plugins: ["planner_script", "chunker_scene", "planner_pedagogy", "reviser_script"],
+    },
+    {
+      key: "rag",
+      label: "RAG & Assets",
+      plugins: ["retriever_manim_rag", "retriever_asset_rag", "retriever_external_asset", "verifier_pedagogy"],
+    },
+    {
+      key: "voice",
+      label: "Voice & Align",
+      plugins: ["planner_llm", "planner_visual", "generator_voice", "generator_align", "planner_audio"],
+    },
+    {
+      key: "storyboard",
+      label: "Storyboard & IR",
+      plugins: ["verifier_storyboard", "verifier_animation_ir", "planner_semantic", "planner_temporal"],
+    },
+    {
+      key: "codegen",
+      label: "Manim Code",
+      plugins: ["generator_manim", "verifier_execution", "verifier_cognitive", "verifier_lifecycle"],
+    },
+    {
+      key: "render",
+      label: "Render & Audit",
+      plugins: ["renderer_manim", "verifier_semantic", "observer_visual", "verifier_spatial", "verifier_layout", "verifier_motion", "verifier_temporal", "feedback_hitl"],
+    },
+    {
+      key: "publish",
+      label: "Master & QC",
+      plugins: ["renderer_manim_finish", "verifier_audio", "verifier_manim_final_qc", "generator_publish"],
+    },
+  ];
   const STAGES = {
     build:   ["voice", "align", "scenes", "render", "finish", "qc"],
-    harness: ["script", "voice", "align", "scenes", "render", "finish", "qc"],
+    harness: HARNESS_GROUPS.map((g) => g.key),
   };
-  const STAGE_LABEL = { script: "Script", voice: "Voice", align: "Align", scenes: "Scenes", render: "Render", finish: "Finish", qc: "QC" };
+  const STAGE_LABEL = {
+    voice: "Voice", align: "Align", scenes: "Scenes", render: "Render", finish: "Finish", qc: "QC",
+    ...Object.fromEntries(HARNESS_GROUPS.map((g) => [g.key, g.label])),
+  };
+  const STAGE_SUB = Object.fromEntries(HARNESS_GROUPS.map((g) => [g.key, g.plugins[0]]));
+  const PLUGIN_TO_STAGE = {};
+  HARNESS_GROUPS.forEach((g, idx) => {
+    g.plugins.forEach((p) => { PLUGIN_TO_STAGE[p] = idx; });
+  });
   const STAGE_RE = {
-    script: /\b(outline|draft(ing)?|planner|narration|scaffold)/i,
     voice:  /\b(voice|kokoro|tts|synthes)/i,
     align:  /\b(align|whisper|asr)\b/i,
     scenes: /\b(scenes?|storyboard|generator_manim)\b/i,
     render: /\b(render(ing)?|stills|encode|nvenc|libx264)\b/i,
     finish: /\b(finish|concat|mux|captions?|chapters?|final\.mp4)\b/i,
     qc:     /\b(check|qc|quality gates?|verifier)\b/i,
+    script: /\b(planner_script|chunker_scene|planner_pedagogy|reviser_script|outline|draft(ing)?)\b/i,
+    rag:    /\b(retriever_manim_rag|retriever_asset_rag|retriever_external_asset|verifier_pedagogy)\b/i,
+    storyboard: /\b(verifier_storyboard|verifier_animation_ir|planner_semantic|planner_temporal)\b/i,
+    codegen: /\b(generator_manim|generator_code|verifier_execution|verifier_cognitive|verifier_lifecycle)\b/i,
+    publish: /\b(renderer_manim_finish|renderer_finish|verifier_audio|verifier_manim_final_qc|verifier_final_qc|generator_publish)\b/i,
   };
 
   const Create = {
@@ -266,7 +351,7 @@
         runBtn.disabled = true;
         return;
       }
-      const p = r.project;
+      const p = r.project && r.project.has_script ? r.project : null;
       let html = "";
       if (p) {
         html += `<span class="st st--ok">${icon("check")} Existing project</span><code>${esc(p.slug)}</code>`;
@@ -281,7 +366,7 @@
         html += `<span class="st st--new">${icon("sparkles")} New project</span><span>will be created at</span><code>projects/${esc(r.slug)}</code>`;
       }
       status.innerHTML = html;
-      runBtn.disabled = Boolean(busy) || (this.mode === "build" && !(p && p.has_script));
+      runBtn.disabled = Boolean(busy) || (this.mode === "build" && !p);
 
       const watch = $("[data-watch]", status);
       if (watch) watch.addEventListener("click", (e) => { e.preventDefault(); this.watchProject(p); });
@@ -449,7 +534,7 @@
     },
 
     stream(job) {
-      const es = new EventSource(`/api/jobs/${job.job_id}/stream`);
+      const es = new EventSource(apiUrl(`/api/jobs/${job.job_id}/stream`));
       this.es = es;
       es.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
@@ -512,19 +597,33 @@
 
     renderStages(mode) {
       const keys = STAGES[mode] || STAGES.build;
-      $("#stages").innerHTML = keys.map((k, i) => `
-        <li class="stage" data-key="${k}"><span class="stage__dot">${i + 1}</span><span>${STAGE_LABEL[k]}</span></li>`).join("");
+      const stagesEl = $("#stages");
+      stagesEl.classList.remove("stages--pipeline");
+      stagesEl.innerHTML = keys.map((k, i) => {
+        const label = STAGE_LABEL[k] || k;
+        const sub = mode === "harness" && STAGE_SUB[k] ? `<code class="stage__sub">${esc(STAGE_SUB[k])}</code>` : "";
+        return `<li class="stage" data-key="${esc(k)}"><span class="stage__dot">${i + 1}</span><span class="stage__label">${esc(label)}</span>${sub}</li>`;
+      }).join("");
     },
 
     detectStage(text) {
-      if (!this.job || /^\[(START|DONE)\]/.test(text)) return;
+      if (!this.job || /^\[(START|DONE)\]/.test(text) || /running harness over/i.test(text)) return;
       const keys = STAGES[this.job.mode] || STAGES.build;
+      const stageMatch = text.match(/stage\s+\[\d+\/\d+\]:\s*([a-z0-9_]+)/i);
+      if (stageMatch) {
+        const pluginName = stageMatch[1].toLowerCase();
+        const grpIdx = PLUGIN_TO_STAGE[pluginName];
+        if (grpIdx !== undefined) {
+          this.setStage(grpIdx, null, pluginName);
+          return;
+        }
+      }
       for (let i = keys.length - 1; i > this.stageIdx; i--) {
-        if (STAGE_RE[keys[i]].test(text)) { this.setStage(i); break; }
+        if (STAGE_RE[keys[i]] && STAGE_RE[keys[i]].test(text)) { this.setStage(i); break; }
       }
     },
 
-    setStage(idx, final = null) {
+    setStage(idx, final = null, activePlugin = null) {
       this.stageIdx = idx;
       $$("#stages .stage").forEach((el, i) => {
         el.classList.toggle("is-done", final === "completed" || i < idx);
@@ -533,6 +632,15 @@
         const dot = $(".stage__dot", el);
         dot.innerHTML = el.classList.contains("is-done") ? icon("check")
           : el.classList.contains("is-failed") ? icon("x") : String(i + 1);
+        const sub = $(".stage__sub", el);
+        if (sub) {
+          if (!final && i === idx && activePlugin) {
+            sub.textContent = activePlugin;
+          } else if (final === "completed" || i < idx) {
+            const g = HARNESS_GROUPS[i];
+            if (g) sub.textContent = `${g.plugins.length} steps ✓`;
+          }
+        }
       });
     },
 

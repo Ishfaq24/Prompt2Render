@@ -478,7 +478,7 @@ def _mux_final(
         ])
     elif has_foley:
         cmd.extend([
-            "-filter_complex", f"[1:a][{foley_idx}:a]amix=inputs=2:duration=first:weights=1.0 0.25:normalize=0[aout]",
+            "-filter_complex", f"[1:a][{foley_idx}:a]amix=inputs=2:duration=first:weights=1.0 0.12:normalize=0,alimiter=limit=-1.5dB:level=disabled[aout]",
             "-map", "0:v:0",
             "-map", "[aout]",
             "-map", "2:s:0",
@@ -813,14 +813,17 @@ def finish(
 
     final = out / "final.mp4"
 
-    total = cfg.duration(
-        final
-    )
-
     _thumbnail(
         proj,
         rows,
         out / "thumb_source.png",
+    )
+
+    from . import watermark
+    watermark.apply_outro_watermark(final, proj=proj)
+
+    total = cfg.duration(
+        final
     )
 
     cfg.say(
@@ -1062,13 +1065,16 @@ def finish_manim(
 
     final = out / "final.mp4"
 
-    total = cfg.duration(
-        final
-    )
-
     _thumbnail_from_video(
         final,
         out / "thumb_source.png",
+    )
+
+    from . import watermark
+    watermark.apply_outro_watermark(final, proj=proj)
+
+    total = cfg.duration(
+        final
     )
 
     cfg.say(

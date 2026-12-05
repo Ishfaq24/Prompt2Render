@@ -174,3 +174,25 @@ def test_reconstruct_context_reads_plan_and_revisions(tmp_path):
     assert [e.stem for e in ctx.scene_plan] == ["01", "02"]
     assert ctx.scene_versions["01"] == 1
     assert ctx.code_artifacts["01"].path is not None
+
+
+def test_reconstruct_context_discovers_scene_without_revision_history(tmp_path):
+    proj = _project(tmp_path, manim=True)
+    source = proj / "build" / "manim" / "scene_01.py"
+    source.write_text(
+        MANIM_SOURCE.replace(
+            "self.wait(1)",
+            'self.play(Write(Text("Intro")))\n        self.wait(1)',
+        ),
+        encoding="utf-8",
+    )
+
+    ctx = scene_ops.reconstruct_context(proj)
+
+    assert ctx.scene_versions["01"] == 1
+    assert ctx.code_artifacts["01"].path == source
+    assert not ctx.code_artifacts["01"].accepted
+
+    result = scene_ops.verify_scene(proj, "01")
+    assert result["status"] == "pass"
+    assert result["checks"]["execution"] == "pass"

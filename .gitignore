@@ -38,10 +38,31 @@ venv/
 *.log
 build/
 
+# LaTeX build and archive metadata
+*.aux
+*.fls
+*.out
+__MACOSX/
+._*
+
+# Local test outputs
+/test_*.mp3
+/test_10mb.bin
+tools/test_10mb.bin
+
 # Downloadable model weights (fetched by setup scripts, not source)
 models/
 tools/kokoro/*.onnx
 tools/kokoro/*.bin
+
+# Downloaded local rendering tool bundles
+tools/blender.msi
+tools/blender.zip
+tools/ffmpeg-9.1-full_build-shared.zip
+tools/ffmpeg-9.1/
+
+# Local LaTeX workspace
+/IEEE_ToE_latex/
 
 # OS
 .DS_Store

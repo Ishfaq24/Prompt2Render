@@ -167,6 +167,10 @@ def _contract_for(category: str, subtype: str | None) -> tuple[list[str], list[s
             "This is a layout-only repair. Preserve all semantic content, values, objects, "
             "relationships, animation sequence, and pedagogical intent. Modify only geometry, "
             "spacing, typography, or safe-zone placement necessary to resolve the finding. "
+            "If an overlap is caused by a previous sentence's mobject remaining on screen "
+            "(for example Transform(a, b) followed by FadeOut(b) instead of ReplacementTransform(a, b) "
+            "or FadeOut(a)), replace Transform with ReplacementTransform or add the missing FadeOut(a) "
+            "so the old mobject is removed before the new one appears. "
             f"Subtype: {sub}. Allowed: {', '.join(allowed)}. Do NOT change underlying data or logic."
         )
         return allowed, protected, instruction

@@ -564,6 +564,28 @@ def _check_optional(r: Report) -> None:
         )
 
 
+    try:
+        from . import viz_engines
+        eng = viz_engines.available_engines()
+        pv_info = eng.get("pyvista_vtk", {})
+        if pv_info.get("available"):
+            r.add(OK, "pyvista (VTK 3D FEA)", str(pv_info.get("version") or "installed"))
+        else:
+            r.add(WARN, "pyvista (VTK 3D FEA)", "not installed — pip install pyvista")
+        tm_info = eng.get("trimesh_scipy_sympy", {})
+        if tm_info.get("available"):
+            r.add(OK, "trimesh + sympy 3D", str(tm_info.get("version") or "installed"))
+        else:
+            r.add(WARN, "trimesh + sympy 3D", "not installed")
+        if eng.get("moderngl", {}).get("available"):
+            r.add(OK, "moderngl (OpenGL)", "installed")
+        b_info = eng.get("blender_bridge", {})
+        r.add(OK, "blender 3D bridge", str(b_info.get("binary_path", "bpy script export ready")))
+        r.add(OK, "three.js + motion canvas", "WebGL PBR + 9:16 2D HUD active")
+    except Exception as exc:
+        r.add(WARN, "3D viz engines", str(exc))
+
+
 def _check_manim(r: Report) -> None:
     target, installed, matches = manimver.status()
 

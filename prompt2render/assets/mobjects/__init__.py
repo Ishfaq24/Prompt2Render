@@ -59,6 +59,24 @@ __all__ = [
     "StackMobject",
     "QueueMobject",
     "AnimatedCurveMobject",
+    "ExternalMeshMobject3D",
+    "PolyhedronMobject3D",
+    "LossSurfaceMobject3D",
+    "TensorCubeMobject3D",
+    "GraphNetwork3DMobject",
+    "MoleculeMobject3D",
+    "DNAHelixMobject3D",
+    "AnatomicalOrganMobject3D",
+    "VectorField3DMobject",
+    "ParametricSurfaceMobject3D",
+    "IsometricStage3D",
+    "FixedHUD2D",
+    "StructuralFrame3DMobject",
+    "BeamBending3DMobject",
+    "CantileverBeam3DMobject",
+    "ColumnBuckling3DMobject",
+    "ReinforcedCage3DMobject",
+    "PyVistaFEAMobject3D",
 ]
 
 
@@ -77,5 +95,30 @@ except Exception:
 # Phase 6 — Math widgets
 try:
     from .math_widgets import AnimatedCurveMobject
+except Exception:
+    pass
+
+# Universal 3D Engine & External Mesh Kit
+try:
+    from .three_d_kit import (
+        ExternalMeshMobject3D,
+        PolyhedronMobject3D,
+        LossSurfaceMobject3D,
+        TensorCubeMobject3D,
+        GraphNetwork3DMobject,
+        MoleculeMobject3D,
+        DNAHelixMobject3D,
+        AnatomicalOrganMobject3D,
+        VectorField3DMobject,
+        ParametricSurfaceMobject3D,
+        IsometricStage3D,
+        FixedHUD2D,
+        StructuralFrame3DMobject,
+        BeamBending3DMobject,
+        CantileverBeam3DMobject,
+        ColumnBuckling3DMobject,
+        ReinforcedCage3DMobject,
+        PyVistaFEAMobject3D,
+    )
 except Exception:
     pass

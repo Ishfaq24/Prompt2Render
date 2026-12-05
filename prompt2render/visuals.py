@@ -201,11 +201,26 @@ def manim_scene(proj: Path, script: Script, py_file: Path, scene: str,
     )
     work.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
+    try:
+        from .scenes import heal_manim_source
+        raw_src = py_file.read_text(encoding="utf-8")
+        healed_src = heal_manim_source(raw_src)
+        if healed_src != raw_src:
+            py_file.write_text(healed_src, encoding="utf-8")
+    except Exception:
+        pass
+
+    import os
+    base_cmd = [
         sys.executable, "-m", "manim", "-qh", "--format", "mp4", "--fps", str(cfg.FPS),
         "-r", f"{cfg.WIDTH},{cfg.HEIGHT}",
-        "--media_dir", str(work), str(py_file), scene,
+        "--media_dir", str(work),
     ]
+    use_opengl = os.environ.get("P2R_MANIM_OPENGL", "0").strip().lower() in ("1", "true", "on", "yes")
+    if use_opengl:
+        cmd = [*base_cmd, "--renderer=opengl", "--write_to_movie", str(py_file), scene]
+    else:
+        cmd = [*base_cmd, str(py_file), scene]
 
     timeout = cfg.env_int("P2R_MANIM_TIMEOUT", 900)
 
@@ -213,6 +228,10 @@ def manim_scene(proj: Path, script: Script, py_file: Path, scene: str,
         # Capture output because the repair router can use the actual Manim
         # diagnostics rather than a generic "render failed" message.
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if res.returncode != 0 and use_opengl:
+            cfg.warn(f"OpenGL render failed for {scene}; falling back to Cairo renderer...")
+            fallback_cmd = [*base_cmd, str(py_file), scene]
+            res = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
         cfg.need("manim")
         raise

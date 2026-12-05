@@ -243,7 +243,162 @@ def equation_to_speech(equation: str) -> str:
     ).strip()
 
 
-def speech_text(text: str) -> str:
+_HINGLISH_LEXICON: dict[str, str] = {
+    # Technical acronyms & brand pronunciations in Hindi phonemes
+    "ai": "ए आई",
+    "api": "ए पी आई",
+    "openai": "ओपन ए आई",
+    "chatgpt": "चैट जी पी टी",
+    "rag": "रैग",
+    "mcp": "एम सी पी",
+    "rbac": "आर बी ए सी",
+    "oauth": "ओ ऑथ",
+    "pii": "पी आई आई",
+    "ceo": "सी ई ओ",
+    "hr": "एच आर",
+    "it": "आई टी",
+    "pdf": "पी डी एफ",
+    "evals": "इवैल्स",
+    "jira": "जीरा",
+    "slack": "स्लैक",
+    # Common Hinglish words -> Devanagari
+    "har": "हर",
+    "ek": "एक",
+    "apna": "अपना",
+    "aise": "ऐसे",
+    "banati": "बनाती",
+    "banate": "बनाते",
+    "hai": "है",
+    "hain": "हैं",
+    "ho": "हो",
+    "hoon": "हूँ",
+    "hota": "होता",
+    "pehle": "पहले",
+    "din": "दिन",
+    "ka": "का",
+    "ke": "के",
+    "ki": "की",
+    "ko": "को",
+    "se": "से",
+    "mein": "में",
+    "pe": "पे",
+    "par": "पर",
+    "phir": "फिर",
+    "upar": "ऊपर",
+    "aur": "और",
+    "naam": "नाम",
+    "rakh": "रख",
+    "diya": "दिया",
+    "poochta": "पूछता",
+    "tum": "तुम",
+    "kaun": "कौन",
+    "jawab": "जवाब",
+    "aata": "आता",
+    "aaya": "आया",
+    "aa": "आ",
+    "chuka": "चुका",
+    "main": "मैं",
+    "toh": "तो",
+    "karte": "करते",
+    "kar": "कर",
+    "karo": "करो",
+    "karke": "करके",
+    "karwana": "करवाना",
+    "jaata": "जाता",
+    "diye": "दिए",
+    "ab": "अब",
+    "lagta": "लगता",
+    "yeh": "यह",
+    "koi": "कोई",
+    "hamari": "हमारी",
+    "kya": "क्या",
+    "woh": "वो",
+    "poore": "पूरे",
+    "bolta": "बोलता",
+    "bolte": "बोलते",
+    "tumhari": "तुम्हारी",
+    "tumhare": "तुम्हारे",
+    "tumhara": "तुम्हारा",
+    "baare": "बारे",
+    "kuch": "कुछ",
+    "pata": "पता",
+    "hi": "ही",
+    "nahi": "नहीं",
+    "saare": "सारे",
+    "chhote": "छोटे",
+    "todo": "तोड़ो",
+    "banao": "बनाओ",
+    "daal": "डाल",
+    "do": "दो",
+    "sawaal": "सवाल",
+    "dhoondo": "ढूँढो",
+    "unhe": "उन्हें",
+    "saath": "साथ",
+    "bhejo": "भेजो",
+    "bhejte": "भेजते",
+    "sirf": "सिर्फ",
+    "chahiye": "चाहिए",
+    "kaam": "काम",
+    "jodte": "जोड़ते",
+    "dete": "देते",
+    "deta": "देता",
+    "kitni": "कितनी",
+    "khushi": "खुशी",
+    "bata": "बता",
+    "lagate": "लगाते",
+    "wahi": "वही",
+    "dekh": "देख",
+    "sakta": "सकता",
+    "jo": "जो",
+    "likhta": "लिखता",
+    "pichle": "पिछले",
+    "sabki": "सबकी",
+    "dikhao": "दिखाओ",
+    "isse": "इसे",
+    "kehte": "कहते",
+    "taaki": "ताकि",
+    "tak": "तक",
+    "pahunche": "पहुँचे",
+    "roz": "रोज़",
+    "subah": "सुबह",
+    "sab": "सब",
+    "milta": "मिलता",
+    "julta": "जुलता",
+    "saste": "सस्ते",
+    "sasta": "सस्ता",
+    "mushkil": "मुश्किल",
+    "wale": "वाले",
+    "bade": "बड़े",
+    "jab": "जब",
+    "galat": "गलत",
+    "kisi": "किसी",
+    "kyun": "क्यों",
+    "chalte": "चलते",
+    "bina": "बिना",
+    "mahino": "महीनों",
+    "mehnat": "मेहनत",
+    "baad": "बाद",
+    "ne": "ने",
+    "bachane": "बचाने",
+    "liye": "लिये",
+    "badal": "बदल",
+}
+
+
+def hinglish_to_devanagari_speech(text: str) -> str:
+    """Convert Roman Hinglish words to Devanagari for authentic Hindi/Hinglish TTS."""
+    # Preserve 'hi' as English greeting when preceded by 'isse' or 'har' ('isse hi bolte', 'har hi ka')
+    text_mod = re.sub(r"\b(isse|har)\s+hi\b", lambda m: f"{m.group(1)} हाय", text, flags=re.I)
+
+    def _tok_repl(m: re.Match[str]) -> str:
+        word = m.group(0)
+        low = word.lower()
+        return _HINGLISH_LEXICON.get(low, word)
+
+    return re.sub(r"[A-Za-z]+", _tok_repl, text_mod)
+
+
+def speech_text(text: str, voice_name: str | None = None) -> str:
     """Convert recognized math spans and common abbreviations for TTS."""
 
     def replace(match: re.Match[str]) -> str:
@@ -277,6 +432,9 @@ def speech_text(text: str) -> str:
 
     # Expand common abbreviations so TTS speaks them naturally.
     out = abbrev.expand_for_speech(out)
+
+    if voice_name and str(voice_name).startswith(("hf_", "hm_")):
+        out = hinglish_to_devanagari_speech(out)
 
     return re.sub(
         r"\s+",

@@ -134,6 +134,27 @@ def reconstruct_context(project_dir: Path) -> SceneContext:
                 source_revision=revision,
             )
 
+    for entry in ctx.scene_plan:
+        stem = str(entry.stem)
+
+        if stem in ctx.code_artifacts:
+            continue
+
+        source = find_scene_source(project_dir, stem)
+
+        if source is None:
+            continue
+
+        revision = 1
+        ctx.scene_versions[stem] = revision
+        ctx.code_artifacts[stem] = CodeArtifact(
+            stem=stem,
+            path=source,
+            generated=True,
+            accepted=False,
+            revision=revision,
+        )
+
     # Narration timing from alignment artifacts, when present.
     try:
         from .. import align

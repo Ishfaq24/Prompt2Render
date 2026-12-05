@@ -43,3 +43,11 @@ pytest>=8.0                # tests/harness/
 
 # --- visual grounding (Tier 3 Phase 11: prompt2render/visual_observe.py, --manim only) ---
 opencv-python>=4.8       # deterministic frame-content-presence check
+
+# --- 3D mesh, geometry & neuro-symbolic scientific engine ---
+trimesh>=4.0             # 3D external mesh loader (.obj/.stl/.ply/.glb) & procedural 3D solids
+pyvista>=0.44            # VTK-backed 3D finite-element stress/strain meshes, PBR lighting & offscreen 3D rendering
+scipy>=1.10              # 3D spatial transforms, convex hulls & scientific surfaces
+networkx>=3.0            # 3D force-directed & spherical graph topology layouts
+sympy>=1.12              # symbolic calculus & 3D surface equations
+moderngl>=5.10           # hardware-accelerated OpenGL shaders for Manim 3D rendering
