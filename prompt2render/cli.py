@@ -34,10 +34,10 @@ from pathlib import Path
 from prompt2render import cfg, project
 
 
-def _load(slug: str):
+def _load(slug: str, aspect_override: str | None = None):
     d = cfg.project_dir(slug)
     script = project.parse_script(d / "script.md")
-    aspect = script.meta.get("aspect", "") or script.meta.get("format", "")
+    aspect = aspect_override or script.meta.get("aspect", "") or script.meta.get("format", "")
     if aspect:
         cfg.set_dimensions(aspect)
     return d, script
@@ -167,7 +167,14 @@ def cmd_multilingual(a):
 
 def cmd_serve(a):
     import uvicorn
-    uvicorn.run("prompt2render.web.app:app", host=a.host, port=a.port, reload=a.reload)
+    web_dir = str(Path(__file__).resolve().parent / "web")
+    uvicorn.run(
+        "prompt2render.web.app:app",
+        host=a.host,
+        port=a.port,
+        reload=a.reload,
+        reload_dirs=[web_dir] if a.reload else None,
+    )
 
 
 # ----------------------------------------------------------------- stages ---
@@ -554,13 +561,21 @@ def cmd_harness(a):
     _workspace.cleanup_candidates(d)
 
 
-    # Attach live progress UI if running in a TTY
+    # Attach live progress UI if running in a TTY, otherwise emit plain stage markers for Studio SSE
     progress = None
     import sys
     if sys.stdout.isatty():
         from prompt2render.harness.progress import HarnessProgressUI
         progress = HarnessProgressUI(total_stages=len(plugins))
         progress.attach(bus)
+    else:
+        total_n = len(plugins)
+        _stage_counter = [0]
+        def _log_stage_start(ev):
+            _stage_counter[0] += 1
+            pname = ev.payload.get("plugin", "unknown")
+            cfg.say(f"stage [{_stage_counter[0]}/{total_n}]: {pname}")
+        bus.subscribe("stage.started", _log_stage_start)
         
     ctx = SceneContext(prompt=script_path, project_dir=d)
     runner = HarnessRunner(
@@ -1301,7 +1316,7 @@ def cmd_auto(a):
         a.slug = slug
     d = cfg.PROJECTS / a.slug
     target_lang = (getattr(a, "lang", None) or "en").strip().lower()
-    if d.exists():
+    if (d / "script.md").is_file():
         cfg.say(f"project {d} already exists — using its current script.md")
     elif target_lang != "en":
         from prompt2render.multilingual import MultilingualPipeline
@@ -1386,6 +1401,55 @@ def cmd_publish(a):
     print(f"\nwrote {publish.build_packet(d, s)}\n")
 
 
+def cmd_watermark(a):
+    """Prewarm the cached 'Ishfaq Nazir X Prompt2Render' outro or apply it to a project/video."""
+    from prompt2render import watermark
+
+    force = bool(getattr(a, "force", False))
+    duration_s = float(getattr(a, "duration", watermark.OUTRO_DURATION_S) or watermark.OUTRO_DURATION_S)
+    target = getattr(a, "target", None)
+
+    if not target or getattr(a, "prewarm", False):
+        res = watermark.prewarm_standard_watermarks(duration_s=duration_s, force=force)
+        for label, info in res.items():
+            cfg.say(
+                f"watermark cache [{label}]: {info['muxed_mp4']} "
+                f"(cache_hit={info['cache_hit']}, preview={info['preview_png']})"
+            )
+        if not target:
+            return
+
+    cand_path = Path(target)
+    if cand_path.is_file() and cand_path.suffix.lower() == ".mp4":
+        out = watermark.apply_outro_watermark(cand_path, duration_s=duration_s, force=force)
+        cfg.say(f"watermark result: {out}")
+        return
+
+    d, _ = _load(target)
+    final_mp4 = d / "out" / "final.mp4"
+    out = watermark.apply_outro_watermark(final_mp4, proj=d, duration_s=duration_s, force=force)
+    cfg.say(f"watermark result for {target}: {out}")
+
+
+def cmd_reel(a):
+    """Build a 30-to-60-second 9:16 vertical Reel / YouTube Short with 3D FEA & Motion Canvas."""
+    from prompt2render import reels
+
+    res = reels.build_reel(
+        slug=a.slug,
+        title=getattr(a, "title", None),
+        platform=getattr(a, "platform", "both") or "both",
+        seconds=float(getattr(a, "seconds", 48.0) or 48.0),
+        sections=int(getattr(a, "sections", 4) or 4),
+        engine=getattr(a, "engine", "hybrid") or "hybrid",
+        voice_name=getattr(a, "voice", "am_eric") or "am_eric",
+        speed=float(getattr(a, "speed", 1.06) or 1.06),
+        burn_captions=bool(getattr(a, "burn", False)),
+        force=bool(getattr(a, "force", False)),
+    )
+    sys.exit(0 if res.get("qc_code", 0) == 0 else res.get("qc_code", 1))
+
+
 def cmd_animate(a):
     sys.exit(
         "[prompt2render] `animate` is retired.\n"
@@ -1422,8 +1486,8 @@ def main() -> None:
                         "briefs for this specific topic, instead of the "
                         "fixed generic arc (needs GEMINI_API_KEY; narration "
                         "is still left as a placeholder either way)")
-    n.add_argument("--aspect", choices=["16:9", "9:16", "1:1", "portrait", "landscape", "shorts", "square"],
-                   default="16:9", help="Video aspect ratio profile (default 16:9; 9:16 for vertical shorts)")
+    n.add_argument("--aspect", choices=["16:9", "9:16", "1:1", "portrait", "landscape", "shorts", "reel", "reels", "square"],
+                   default="16:9", help="Video aspect ratio profile (default 16:9; 9:16 for vertical reels/shorts)")
     n.add_argument("--dialogue", action="store_true",
                    help="scaffold script with pedagogical teacher-student dialogue template")
     n.add_argument("--speakers", default=None,
@@ -1631,7 +1695,7 @@ def main() -> None:
                         help="route the build through the new harness layer (evaluation & repair)")
         sp.add_argument("--manim", action="store_true",
                         help="experimental: use Manim to generate scenes instead of scenekit")
-        sp.add_argument("--aspect", choices=["16:9", "9:16", "1:1", "portrait", "landscape", "shorts", "square"],
+        sp.add_argument("--aspect", choices=["16:9", "9:16", "1:1", "portrait", "landscape", "shorts", "reel", "reels", "square"],
                         default=None, help="override video aspect ratio (16:9, 9:16, 1:1)")
         sp.add_argument("--hitl-mode", dest="hitl_mode",
                         choices=["autonomous", "human_on_failure", "human_approval"],
@@ -1668,6 +1732,40 @@ def main() -> None:
     au.add_argument("--lang", default="en",
                     help="target language (en, hi, ur, ks, ar)")
     add_pipeline_args(au)
+
+    def _add_reel_subparser(cmd_name: str, help_text: str):
+        rl = add(cmd_name, cmd_reel, help_text)
+        rl.add_argument("slug", help="project slug or topic, e.g. beam-vs-column-reel")
+        rl.add_argument("--title", default=None, help="custom display title for the 9:16 reel")
+        rl.add_argument("--platform", choices=["both", "instagram", "youtube"], default="both",
+                        help="target vertical short-form platform (both, instagram, youtube)")
+        rl.add_argument("--seconds", type=float, default=48.0,
+                        help="target duration in seconds (clamped to 30-60s; default 48s)")
+        rl.add_argument("--sections", type=int, default=4,
+                        help="number of concise beats/sections (3 to 5; default 4)")
+        rl.add_argument("--engine", choices=["hybrid", "diorama", "pyvista", "manim_3d", "blender", "threejs"],
+                        default="hybrid",
+                        help="3D/2D visualization stack (default: hybrid = PyVista VTK 3D + Diorama + 2D Motion Canvas + Blender/Three.js bridges)")
+        rl.add_argument("--voice", default="am_eric", help="Kokoro voice ID (default: am_eric)")
+        rl.add_argument("--speed", type=float, default=1.06, help="speech speed multiplier (default: 1.06)")
+        rl.add_argument("--burn", action="store_true", help="also burn extra ASS subtitles")
+        rl.add_argument("--force", action="store_true", help="force re-synthesis and re-render of all beats")
+        return rl
+
+    _add_reel_subparser("reel", "build a 30-60s 9:16 vertical 3D Reel for Instagram Reels & YouTube Shorts")
+    _add_reel_subparser("reels", "alias of `reel`: build a 30-60s 9:16 vertical 3D Reel for Instagram & YouTube")
+    _add_reel_subparser("shorts", "alias of `reel`: build a 30-60s 9:16 vertical 3D YouTube Short & Instagram Reel")
+
+    wm = add("watermark", cmd_watermark,
+             "prewarm or apply the cached 'Ishfaq Nazir X Prompt2Render' cinematic outro watermark")
+    wm.add_argument("target", nargs="?", default=None,
+                    help="optional project slug or .mp4 path to watermark (omit to prewarm 16:9 and 9:16 cache)")
+    wm.add_argument("--prewarm", action="store_true",
+                    help="pre-render and cache both 16:9 (1920x1080) and 9:16 (1080x1920) watermark outros")
+    wm.add_argument("--duration", type=float, default=2.8,
+                    help="outro duration in seconds (default: 2.8s)")
+    wm.add_argument("--force", action="store_true",
+                    help="force re-rendering of cached outro or re-applying to video")
 
     # --- escape hatches -----------------------------------------------------
     im = add("import", cmd_import, "import section clips from a folder")

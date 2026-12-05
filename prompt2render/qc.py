@@ -456,8 +456,9 @@ def _gate_black(g: Gates, hits: list[float], n_sections: int = 1) -> None:
     # single 0.1s hit, verified against a shipped render) while clearing
     # every dark-but-populated state.
     #
-    # A dip to black is intentional at opening and section boundary fades.
-    max_allowed = max(1, n_sections)
+    # A dip to black is intentional at opening, section boundary fades, and
+    # the obsidian-black attribution outro transition.
+    max_allowed = max(1, n_sections) + 2
     if len(hits) > max_allowed:
         g.add(WARN, "black frames", f"{len(hits)} black stretches")
     else:

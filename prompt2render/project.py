@@ -700,7 +700,7 @@ def _scaffold_dirs(slug: str) -> Path:
 
     d = cfg.PROJECTS / clean_slug
 
-    if d.exists():
+    if (d / "script.md").exists():
         raise SystemExit(
             f"[prompt2render] project '{clean_slug}' already exists at {d}"
         )
@@ -713,7 +713,7 @@ def _scaffold_dirs(slug: str) -> Path:
     ):
         (d / sub).mkdir(
             parents=True,
-            exist_ok=False,
+            exist_ok=True,
         )
 
     return d

@@ -216,6 +216,12 @@ renderer_finish:
   gate_override: null
   burn: false
 
+renderer_watermark:
+  enabled: true
+  gate_override: false
+  duration_s: 2.8
+  force: false
+
 verifier_final_qc:
   enabled: true
   gate_override: true

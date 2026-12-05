@@ -83,6 +83,7 @@ from .renderer_manim import (
     RendererManimFinishPlugin,
     VerifierManimFinalQcPlugin,
 )
+from .renderer_watermark import RendererWatermarkPlugin
 from .feedback_hitl import FeedbackHitlPlugin
 from .verifier_hitl_approval import VerifierHitlApprovalPlugin
 from .repair_router import RepairRouterPlugin
@@ -184,6 +185,7 @@ REGISTRY: dict[str, type] = {
     "renderer_finish": RendererFinishPlugin,
 
     "renderer_manim_finish": RendererManimFinishPlugin,
+    "renderer_watermark": RendererWatermarkPlugin,
     "verifier_manim_final_qc": VerifierManimFinalQcPlugin,
 
     "generator_publish": GeneratorPublishPlugin,

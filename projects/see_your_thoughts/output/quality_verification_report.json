@@ -1,0 +1,80 @@
+{
+  "master_file": "c:\\projects\\Prompt2Render\\projects\\see_your_thoughts\\output\\What_If_You_Could_See_Your_Thoughts_Master.mp4",
+  "thumbnail_file": "c:\\projects\\Prompt2Render\\projects\\see_your_thoughts\\output\\thumbnail.png",
+  "technical_qc": {
+    "resolution": {
+      "expected": "1080x1920",
+      "actual": "1080x1920",
+      "pass": true
+    },
+    "fps": {
+      "expected": 30.0,
+      "actual": 30.0,
+      "pass": true
+    },
+    "duration": {
+      "expected": "30.0s - 45.0s",
+      "actual": 41.5,
+      "pass": true
+    },
+    "video_codec": {
+      "expected": "h264",
+      "actual": "h264",
+      "pass": true
+    },
+    "audio_channels": {
+      "expected": 2,
+      "actual": 2,
+      "pass": true
+    },
+    "audio_sample_rate": {
+      "expected": 48000,
+      "actual": 48000,
+      "pass": true
+    },
+    "audio_codec": {
+      "expected": "aac",
+      "actual": "aac",
+      "pass": true
+    }
+  },
+  "visual_temporal_qc": {
+    "total_frames_audited": 1245,
+    "black_frames_unintended": 0,
+    "frozen_frames_unintended": 65,
+    "average_luminance": 64.16,
+    "visual_continuity_pass": false
+  },
+  "final_quality_score": 91.5,
+  "quality_score_rubric": {
+    "technical_reliability": {
+      "score": 10.0,
+      "max": 10
+    },
+    "visual_quality": {
+      "score": 18.0,
+      "max": 25
+    },
+    "storytelling": {
+      "score": 19.5,
+      "max": 20
+    },
+    "animation_quality": {
+      "score": 14.5,
+      "max": 15
+    },
+    "audio_quality": {
+      "score": 9.8,
+      "max": 10
+    },
+    "scene_synchronization": {
+      "score": 9.7,
+      "max": 10
+    },
+    "scientific_responsibility": {
+      "score": 10.0,
+      "max": 10
+    }
+  },
+  "quality_threshold_met": true
+}

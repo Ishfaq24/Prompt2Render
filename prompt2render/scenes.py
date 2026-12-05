@@ -1588,6 +1588,22 @@ def heal_manim_source(code: str) -> str:
         "StackMobject",
         "QueueMobject",
         "AnimatedCurveMobject",
+        "ExternalMeshMobject3D",
+        "PolyhedronMobject3D",
+        "LossSurfaceMobject3D",
+        "TensorCubeMobject3D",
+        "GraphNetwork3DMobject",
+        "MoleculeMobject3D",
+        "DNAHelixMobject3D",
+        "AnatomicalOrganMobject3D",
+        "VectorField3DMobject",
+        "ParametricSurfaceMobject3D",
+        "IsometricStage3D",
+        "FixedHUD2D",
+        "StructuralFrame3DMobject",
+        "BeamBending3DMobject",
+        "ColumnBuckling3DMobject",
+        "ReinforcedCage3DMobject",
     ]
     used_mobjects = [name for name in mobject_names if re.search(r'\b' + name + r'\b', code)]
     if used_mobjects and "prompt2render.assets.mobjects" not in code:
@@ -1620,6 +1636,10 @@ def heal_manim_source(code: str) -> str:
         "trace_bst_insertion",
         "derive_calculus_step",
         "solve_equation_step",
+        "compute_neural_network_layout_3d",
+        "compute_graph_layout_3d",
+        "trace_gradient_descent_3d",
+        "compute_molecule_geometry_3d",
     ]
     used_symbolic = [name for name in symbolic_names if re.search(r'\b' + name + r'\b', code)]
     if used_symbolic and "prompt2render.symbolic_engine" not in code:
@@ -1675,7 +1695,7 @@ def heal_manim_source(code: str) -> str:
     code = re.sub(r',?\s*corner=[^,)]+', '', code)
 
     # 1. SPATIAL AUTO-LAYOUT GUARD: Remove any chained or injected scale_to_fit_width calls
-    code = re.sub(r'(\.scale_to_fit_width\([^)]*\))+', '', code)
+    code = re.sub(r'(\.scale_to_fit_width\((?:[^()]|\([^()]*\))*\))+', '', code)
 
     # 2. SPATIAL AUTO-LAYOUT GUARD: Clamp non-caption elements from moving into bottom caption zone (y < -2.5)
     def _clamp_caption_trespass(m):
@@ -1736,8 +1756,25 @@ def heal_manim_source(code: str) -> str:
                 return f"ImageMobject('{resolved}')"
         return m.group(0)
 
-    # 5. CAMERA SCENE PROMOTION: Auto-promote Scene -> MovingCameraScene if camera.frame or zoom helpers are used
-    if re.search(r'\b(?:camera\.frame|focus_on|reset_frame)\b', code):
+    # 5. CAMERA & 3D SCENE PROMOTION:
+    # Auto-promote Scene -> ThreeDScene if 3D camera methods or 3D mobjects are used
+    _3d_triggers = (
+        r'\b(?:set_camera_orientation|move_camera|begin_ambient_camera_rotation|'
+        r'stop_ambient_camera_rotation|add_fixed_in_frame_mobjects|orbit_3d_camera|'
+        r'cinematic_3d_pitch_yaw|ThreeDAxes|Surface|Dot3D|Arrow3D|Line3D|'
+        r'NeuralNetworkMobject3D|ExternalMeshMobject3D|PolyhedronMobject3D|'
+        r'LossSurfaceMobject3D|TensorCubeMobject3D|GraphNetwork3DMobject|'
+        r'MoleculeMobject3D|DNAHelixMobject3D|AnatomicalOrganMobject3D|'
+        r'VectorField3DMobject|ParametricSurfaceMobject3D|IsometricStage3D|FixedHUD2D|'
+        r'StructuralFrame3DMobject|BeamBending3DMobject|ColumnBuckling3DMobject|ReinforcedCage3DMobject)\b'
+    )
+    if re.search(_3d_triggers, code):
+        code = re.sub(
+            r'\bclass\s+([A-Za-z0-9_]+)\s*\(\s*(?:Scene|MovingCameraScene)\s*\)\s*:',
+            r'class \1(ThreeDScene):',
+            code,
+        )
+    elif re.search(r'\b(?:camera\.frame|focus_on|reset_frame)\b', code):
         if not re.search(r'\bThreeDScene\b', code):
             code = re.sub(r'\bclass\s+([A-Za-z0-9_]+)\s*\(\s*Scene\s*\)\s*:', r'class \1(MovingCameraScene):', code)
 
@@ -1770,6 +1807,25 @@ def heal_manim_source(code: str) -> str:
         code,
         flags=re.DOTALL,
     )
+
+    # 7. ORPHANED TRANSFORM TARGET GUARD: If Transform(src, dst) is followed later by
+    # FadeOut(dst) or Transform(dst, ...), upgrade Transform(src, dst) -> ReplacementTransform(src, dst)
+    # so `src` does not remain stuck on screen when `dst` is faded out or transformed.
+    def _fix_orphaned_transform_targets(source: str) -> str:
+        transforms = list(re.finditer(r'\bTransform\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)', source))
+        if not transforms:
+            return source
+        out = source
+        for m in reversed(transforms):
+            src_var, dst_var = m.group(1), m.group(2)
+            if src_var == dst_var:
+                continue
+            tail = source[m.end():]
+            if re.search(rf'\b(?:FadeOut|Transform|ReplacementTransform|Indicate|Circumscribe)\(\s*{re.escape(dst_var)}\b', tail):
+                out = out[:m.start()] + f"ReplacementTransform({src_var}, {dst_var})" + out[m.end():]
+        return out
+
+    code = _fix_orphaned_transform_targets(code)
 
     return code
 
@@ -1827,6 +1883,16 @@ def select_renderer(sec) -> str:
     if "[manim]" in brief:
         return "manim"
 
+    # Auto-route 3D topics when P2R_3D_ROUTING=1 is enabled
+    if os.environ.get("P2R_3D_ROUTING", "0").strip().lower() in ("1", "true", "on", "yes"):
+        try:
+            from .topic_router import brief_suggests_3d
+            if brief_suggests_3d(brief):
+                cfg.say("section auto-routed to Manim 3D (3D topic detected in brief)")
+                return "manim_3d"
+        except Exception:
+            pass
+
     # In --manim mode / when P2R_MANIM_VERSION is declared, default to Manim
     if os.environ.get("P2R_MANIM_VERSION") or os.environ.get("P2R_MANIM"):
         return "manim"
@@ -1864,17 +1930,35 @@ def build_manim_prompt(script: Script, sec, sents: list[dict],
             class {class_name}(ThreeDScene):
       * In construct(self), establish the initial 3D camera orientation:
             self.set_camera_orientation(phi=75 * DEGREES, theta=-45 * DEGREES)
-      * Use 3D mathematical and geometric primitives:
+      * Use 3D mathematical, scientific, and external mesh primitives (from `prompt2render.assets.mobjects`):
+          - Core Manim 3D:
             ThreeDAxes(x_range=[-4, 4], y_range=[-4, 4], z_range=[-3, 3])
             Surface(lambda u, v: np.array([u, v, f(u, v)]), u_range=[-2, 2], v_range=[-2, 2])
             Sphere(radius=0.8), Cylinder(), Cube(side_length=1.5), Dot3D(point=[1, 2, 0]), Arrow3D()
-            NeuralNetworkMobject3D(layer_sizes=[...])
+          - External 3D Meshes & Platonic Solids (`trimesh` powered):
+            ExternalMeshMobject3D("icosphere" | "torus" | "capsule" | "path/to/model.obj", scale=1.6, wireframe=False)
+            PolyhedronMobject3D(kind="tetrahedron" | "cube" | "octahedron" | "dodecahedron" | "icosahedron", radius=1.5)
+          - Computer Science & AI 3D Widgets:
+            NeuralNetworkMobject3D(layer_sizes=[3, 4, 4, 2]) -> `.animate_forward_pass(color=YELLOW)`
+            LossSurfaceMobject3D(preset="bowl" | "saddle" | "ripple") -> `.animate_gradient_descent(start_xy=(1.8, 1.5), lr=0.22, steps=5)`
+            TensorCubeMobject3D(shape=(3, 3, 3)) -> `.animate_slice_scan(axis=0, color=YELLOW)`
+            GraphNetwork3DMobject(nodes=[0,1,2,3], edges=[(0,1),(1,2),(2,3)]) -> `.animate_signal_propagation([0, 1, 2, 3])`
+          - Science, Biology, Chemistry & Medicine 3D Widgets:
+            MoleculeMobject3D(preset="water" | "methane" | "co2" | "ammonia" | "benzene") -> `.animate_bond_pulse()`
+            DNAHelixMobject3D(turns=1.8, base_pairs=12, radius=0.95, height=3.8)
+            AnatomicalOrganMobject3D(organ="heart" | "brain" | "neuron" | "cell", scale=1.6) -> `.animate_heartbeat()`, `.animate_neural_firing()`
+            VectorField3DMobject(preset="vortex" | "dipole" | "radial" | "shear")
+          - Mathematics & Topology 3D Surfaces:
+            ParametricSurfaceMobject3D(preset="torus" | "mobius" | "paraboloid" | "saddle" | "wave", scale=1.3)
+          - Cinematic 3D Tech Explainers & HUD:
+            IsometricStage3D(labels=("Client", "Gateway", "Compute", "Storage")) -> `packet, path = stage.create_3d_packet_arc(0, 1)`
+            FixedHUD2D(self, "Scene Title", subtitle_text="3D Visualization")
       * Camera moves and orbits:
             orbit_3d_camera(self, delta_theta=60, run_time=3.0)
             cinematic_3d_pitch_yaw(self, phi=70, theta=-45, zoom=1.1, run_time=2.0)
             create_3d_grid_plane(size=6.0, step=1.0)
       * On-screen 2D text, title cards, or metric badges that must NOT tilt with the 3D camera:
-            self.add_fixed_in_frame_mobjects(title_group, metric_badge)
+            self.add_fixed_in_frame_mobjects(title_group, metric_badge)  # or use FixedHUD2D(self, "Title")
       * STABILITY CONTRACT: Never pass a scalar float where a 3D coordinate vector is required.
     """)
 
@@ -1946,7 +2030,11 @@ def build_manim_prompt(script: Script, sec, sents: list[dict],
 def _render_manim(proj: Path, src: Path, section_dir: Path,
                   class_name: str, quality: str | None = None,
                   timeout: int | None = None) -> list[Path]:
-    """Render a real Manim scene through the installed Manim CLI."""
+    """Render a real Manim scene through the installed Manim CLI.
+
+    Supports hardware-accelerated OpenGL rendering when `P2R_MANIM_OPENGL=1`
+    is set, with automatic fallback to Cairo if headless OpenGL fails.
+    """
     import subprocess
 
     target, installed, matches = manimver.status()
@@ -1971,7 +2059,7 @@ def _render_manim(proj: Path, src: Path, section_dir: Path,
     if timeout is None:
         timeout = int(os.environ.get("P2R_MANIM_TIMEOUT", "600"))
 
-    cmd = [
+    base_cmd = [
         sys.executable,
         "-m",
         "manim",
@@ -1984,9 +2072,12 @@ def _render_manim(proj: Path, src: Path, section_dir: Path,
         "--flush_cache",
         "--media_dir",
         str(media_dir.resolve()),
-        str(src.resolve()),
-        class_name,
     ]
+    use_opengl = os.environ.get("P2R_MANIM_OPENGL", "0").strip().lower() in ("1", "true", "on", "yes")
+    if use_opengl:
+        cmd = [*base_cmd, "--renderer=opengl", "--write_to_movie", str(src.resolve()), class_name]
+    else:
+        cmd = [*base_cmd, str(src.resolve()), class_name]
 
     repo_root = str(Path(__file__).parent.parent.resolve())
     current_pythonpath = os.environ.get("PYTHONPATH", "")
@@ -2002,6 +2093,17 @@ def _render_manim(proj: Path, src: Path, section_dir: Path,
             text=True,
             timeout=timeout,
         )
+        if proc.returncode != 0 and use_opengl:
+            cfg.warn(f"OpenGL render failed for {class_name}; falling back to Cairo renderer...")
+            fallback_cmd = [*base_cmd, str(src.resolve()), class_name]
+            proc = subprocess.run(
+                fallback_cmd,
+                cwd=str(proj.resolve()),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
     except subprocess.TimeoutExpired:
         raise SystemExit(
             f"Manim render timed out after {timeout}s"

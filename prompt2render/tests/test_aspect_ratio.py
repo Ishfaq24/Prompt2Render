@@ -111,3 +111,42 @@ def test_manim_auditor_dynamic_bounds():
     x_min, x_max, y_min, y_max, caption_ceiling = ManimLayoutAuditor.get_bounds()
     assert -4.0 <= x_min <= -3.8
     assert 3.8 <= x_max <= 4.0
+
+
+def test_reel_profiles_and_portrait_flag():
+    cfg.set_dimensions("16:9")
+    assert not cfg.is_portrait()
+
+    for prof in ("9:16", "reel", "reels", "shorts", "portrait"):
+        w, h = cfg.set_dimensions(prof)
+        assert (w, h) == (1080, 1920)
+        assert cfg.is_portrait()
+
+
+def test_viz_engines_and_reel_scaffolding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from prompt2render import viz_engines, reels
+
+    eng = viz_engines.available_engines()
+    assert "pyvista_vtk" in eng
+    assert "trimesh_scipy_sympy" in eng
+    assert "motion_canvas_2d" in eng
+    assert "blender_bridge" in eng
+    assert "threejs_webgl" in eng
+
+    beam_sol = viz_engines.solve_euler_bernoulli_beam()
+    assert beam_sol["max_tension_MPa"] > 0
+    col_sol = viz_engines.solve_euler_column_buckling()
+    assert col_sol["slenderness_ratio"] > 0
+
+    monkeypatch.setattr(cfg, "PROJECTS", tmp_path)
+    proj_dir = reels.scaffold_reel_project("beam-vs-column-reel", force=True)
+    assert (proj_dir / "script.md").is_file()
+    parsed = project.parse_script(proj_dir / "script.md")
+    assert parsed.meta.get("aspect") == "9:16"
+    assert len(parsed.sections) == 4
+
+    bpy_path = viz_engines.generate_blender_project_bridge(proj_dir, parsed.title)
+    assert bpy_path.is_file()
+    html_path = viz_engines.generate_threejs_motion_canvas_html(proj_dir, parsed.title)
+    assert html_path.is_file()
+

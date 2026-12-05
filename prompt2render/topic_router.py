@@ -1,8 +1,8 @@
-﻿"""Semantic renderer routing for Prompt2Render.
+"""Semantic renderer routing for Prompt2Render.
 
-Decides whether a section should use the Manim animation renderer or
-the SceneKit/Matplotlib renderer based on the educational content described
-in the section's animation brief.
+Decides whether a section should use the Manim animation renderer,
+the Manim 3D (`manim_3d`) renderer, or the SceneKit/Matplotlib renderer
+based on the educational content described in the section's animation brief.
 
 The routing is keyword-based and deliberately conservative: it only routes
 to Manim when the brief strongly implies motion (elements physically moving,
@@ -11,8 +11,17 @@ Matplotlib for reliability and speed.
 """
 from __future__ import annotations
 
-import re
 
+# Topics where 3D spatial geometry or volumetric visualization is central.
+THREE_D_TOPIC_KEYWORDS: frozenset[str] = frozenset({
+    "3d surface", "loss surface", "loss landscape", "saddle point",
+    "parametric surface", "three-dimensional", "3d coordinate",
+    "3d vector field", "3d mesh", "polyhedron", "icosahedron", "dodecahedron",
+    "torus", "mobius strip", "möbius strip", "3d tensor", "voxel grid",
+    "molecular geometry", "3d molecule", "dna double helix", "3d helix",
+    "3d neural network", "3d organ", "3d heart", "3d brain",
+    "isometric 3d", "camera orbit", "threedscene",
+})
 
 # Topics where the *motion itself* is the lesson -- Manim wins clearly.
 # Must be lower-case strings or regex patterns.
@@ -59,13 +68,25 @@ STATIC_OVERRIDE_KEYWORDS: frozenset[str] = frozenset({
 })
 
 
+def brief_suggests_3d(anim_brief: str) -> bool:
+    """Return True when the animation brief explicitly requests or strongly implies a 3D scene."""
+    lower = anim_brief.lower()
+    for kw in STATIC_OVERRIDE_KEYWORDS:
+        if kw in lower:
+            return False
+    for kw in THREE_D_TOPIC_KEYWORDS:
+        if kw in lower:
+            return True
+    return False
+
+
 def brief_suggests_motion(anim_brief: str) -> bool:
     """Return True when the animation brief strongly implies animated motion.
 
     Uses two-pass logic:
       1. Reject if any STATIC_OVERRIDE keyword is found (these topics look
          motion-y but render better as SceneKit diagrams).
-      2. Accept if any MOTION_TOPIC_KEYWORD is found.
+      2. Accept if any MOTION_TOPIC_KEYWORD or THREE_D_TOPIC_KEYWORD is found.
 
     Args:
         anim_brief: The text of the section's ANIM brief.
@@ -81,6 +102,10 @@ def brief_suggests_motion(anim_brief: str) -> bool:
             return False
 
     for kw in MOTION_TOPIC_KEYWORDS:
+        if kw in lower:
+            return True
+
+    for kw in THREE_D_TOPIC_KEYWORDS:
         if kw in lower:
             return True
 

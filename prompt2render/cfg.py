@@ -37,6 +37,8 @@ PROFILES: dict[str, dict[str, Any]] = {
     "9:16": {"width": 1080, "height": 1920, "label": "portrait"},
     "portrait": {"width": 1080, "height": 1920, "label": "portrait"},
     "shorts": {"width": 1080, "height": 1920, "label": "portrait"},
+    "reel": {"width": 1080, "height": 1920, "label": "portrait"},
+    "reels": {"width": 1080, "height": 1920, "label": "portrait"},
     "1:1": {"width": 1080, "height": 1080, "label": "square"},
     "square": {"width": 1080, "height": 1080, "label": "square"},
 }
@@ -61,6 +63,11 @@ def set_dimensions(aspect_or_width: str | int = "16:9", height: int | None = Non
         WIDTH = aspect_or_width
         HEIGHT = height
     return WIDTH, HEIGHT
+
+
+def is_portrait() -> bool:
+    """Return True when the active resolution is vertical (9:16 Reels / Shorts)."""
+    return HEIGHT > WIDTH
 
 
 # One encoder vector for all clips that will later be concatenated with
